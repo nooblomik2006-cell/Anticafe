@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="%d{HH:mm:ss} %-5level %logger{1} - %msg%n" charset="UTF-8"/>
+        </Console>
+        <RollingFile name="File" fileName="logs/anticafe.log"
+                     filePattern="logs/anticafe-%i.log.gz">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss} %-5level %logger{1} - %msg%n" charset="UTF-8"/>
+            <Policies><SizeBasedTriggeringPolicy size="5 MB"/></Policies>
+            <DefaultRolloverStrategy max="3"/>
+        </RollingFile>
+    </Appenders>
+    <Loggers>
+        <Root level="info"><AppenderRef ref="Console"/><AppenderRef ref="File"/></Root>
+    </Loggers>
+</Configuration>
