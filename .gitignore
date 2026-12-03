@@ -1,0 +1,16 @@
+/.idea/
+/.gradle/
+/build/
+/out/
+/dist/
+/lib/
+/logs/
+*.iml
+*.class
+*.jar
+!/gradle/wrapper/gradle-wrapper.jar
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*

@@ -6,21 +6,27 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.List;
 
 /** Хранит архив завершённых визитов и удержанных предоплат в SQLite. */
 public class VisitStorage {
 
     /** Сохраняет архив без удержанных предоплат.
      * @throws IOException при ошибке записи SQLite
+     * @param visits завершённые визиты
+     * @param fileName путь к файлу SQLite
      */
-    public void save(ArrayList<Visit> visits, String fileName) throws IOException {
+    public void save(List<Visit> visits, String fileName) throws IOException {
         save(visits, 0, fileName);
     }
 
     /** Атомарно заменяет визиты и удержанные предоплаты в одной транзакции.
      * @throws IOException при ошибке записи SQLite
+     * @param visits завершённые визиты
+     * @param retainedPrepayments сумма удержанных предоплат в рублях
+     * @param fileName путь к файлу SQLite
      */
-    public void save(ArrayList<Visit> visits, long retainedPrepayments, String fileName) throws IOException {
+    public void save(List<Visit> visits, long retainedPrepayments, String fileName) throws IOException {
         try (Connection connection = connect(fileName)) {
             connection.setAutoCommit(false);
             createTable(connection);
@@ -31,10 +37,10 @@ public class VisitStorage {
                     + "VALUES (?, ?, ?, ?)";
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 for (Visit visit : visits) {
-                    ps.setInt(1, visit.getTableNum());
-                    ps.setInt(2, visit.getDurationMinutes());
-                    ps.setInt(3, visit.getTotalRubles());
-                    ps.setString(4, visit.getGuestName());
+                    ps.setInt(1, visit.tableNumber());
+                    ps.setInt(2, visit.durationMinutes());
+                    ps.setLong(3, visit.totalRubles());
+                    ps.setString(4, visit.guestName());
                     ps.executeUpdate();
                 }
             }
@@ -51,9 +57,11 @@ public class VisitStorage {
 
     /** Загружает визиты в порядке записи; поддерживает архивы прежней схемы.
      * @throws IOException при ошибке чтения SQLite
+     * @param fileName путь к файлу SQLite
+     * @return неизменяемый список визитов
      */
-    public ArrayList<Visit> load(String fileName) throws IOException {
-        ArrayList<Visit> visits = new ArrayList<>();
+    public List<Visit> load(String fileName) throws IOException {
+        List<Visit> visits = new ArrayList<>();
         try (Connection connection = connect(fileName)) {
             createTable(connection);
             String sql = "SELECT table_num, minutes, rubles, guest_name "
@@ -64,14 +72,14 @@ public class VisitStorage {
                     visits.add(new Visit(
                             rs.getInt("table_num"),
                             rs.getInt("minutes"),
-                            rs.getInt("rubles"),
+                            rs.getLong("rubles"),
                             rs.getString("guest_name")));
                 }
             }
         } catch (SQLException e) {
             throw new IOException("Не удалось загрузить архив", e);
         }
-        return visits;
+        return List.copyOf(visits);
     }
 
     /** Открывает соединение с указанным файлом SQLite.
@@ -86,6 +94,8 @@ public class VisitStorage {
 
     /** Читает удержанные предоплаты; для старого архива возвращает ноль.
      * @throws IOException при ошибке чтения SQLite
+     * @param fileName путь к файлу SQLite
+     * @return сумма удержаний в рублях
      */
     public long loadRetainedPrepayments(String fileName) throws IOException {
         try (Connection connection = connect(fileName)) {

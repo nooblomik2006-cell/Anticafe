@@ -1,92 +1,76 @@
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 
-/** Столик с активным визитом и тарифом, зафиксированным при посадке. */
-public class Table {
+/** Хранит состояние одного столика. */
+final class Table {
+    /** Данные активного визита, включая тариф на момент посадки и предоплату. */
+    private record ActiveVisit(String guestName, Instant startTime, Tariff tariff, int prepayment) {
+    }
+
     private final int number;
-    private Instant startTime;
-    private String guestName;
-    private int PPM;
-    private int fallCost;
-    private int minFallTime;
-    private int prepayment;
+    private Optional<ActiveVisit> activeVisit = Optional.empty();
 
-    /** Создаёт столик с указанным номером. */
-    public Table(int num) {
-        this.number = num;
-    }
-
-    /** Возвращает номер столика. */
-    public int getNumber() {
-        return number;
-    }
-
-    /** Возвращает имя гостя текущего визита. */
-    public String getGuestName() {
-        return guestName;
-    }
-
-    /** Возвращает предел стоимости цикла текущего визита. */
-    public int getFallCost() {
-        return fallCost;
-    }
-
-    /** Возвращает цену минуты, зафиксированную при посадке. */
-    public int getPPM() {
-        return PPM;
-    }
-
-    /** Возвращает длительность расчётного цикла. */
-    public int getMinFallTime() {
-        return minFallTime;
-    }
-
-    /** Возвращает предоплату текущего визита. */
-    public int getPrepayment() {
-        return prepayment;
+    /** Создаёт свободный столик с указанным номером. */
+    Table(int number) {
+        this.number = number;
     }
 
     /** Проверяет отсутствие активного визита. */
-    public boolean isFree() {
-        return startTime == null;
+    boolean isFree() {
+        return activeVisit.isEmpty();
     }
 
-    /** Считает полные минуты по точной длительности; неверное время даёт -1. */
-    public int timeCount(Instant endTime) {
-        if (isFree() || endTime == null || endTime.isBefore(startTime)) {
-            return -1;
-        }
-        Duration duration = Duration.between(startTime, endTime);
-        long minutes = duration.toMinutes();
-        return Math.toIntExact(minutes);
+    /** Возвращает имя активного гостя, если столик занят. */
+    Optional<String> guestName() {
+        return activeVisit.map(ActiveVisit::guestName);
     }
 
-    /** Занимает свободный столик и сохраняет тариф; неверные данные дают false. */
-    public boolean occupy(String guestName, Instant startTime, int PPM,
-                          int fallCost, int minFallTime, int prepayment) {
-        if (!isFree() || startTime == null || guestName == null
-                || guestName.trim().isEmpty() || PPM <= 0 || fallCost <= 0
-                || minFallTime <= 0 || prepayment < 0) {
+    /** Фиксирует время, тариф и предоплату при посадке на свободный столик. */
+    boolean occupy(String guestName, Instant startTime, Tariff tariff, int prepayment) {
+        if (!isFree() || startTime == null || guestName == null || guestName.trim().isEmpty()) {
             return false;
         }
-        this.startTime = startTime;
-        this.guestName = guestName.trim();
-        this.fallCost = fallCost;
-        this.PPM = PPM;
-        this.minFallTime = minFallTime;
-        this.prepayment = prepayment;
+        activeVisit = Optional.of(new ActiveVisit(guestName.trim(), startTime, tariff, prepayment));
         return true;
     }
 
-    /** Освобождает столик после проверки времени и возвращает длительность визита. */
-    public int setTableFree(Instant endTime) {
-        int minutes = timeCount(endTime);
-        if (minutes < 0) {
-            return -1;
+    /** Считает полные минуты после посадки, если момент расчёта допустим. */
+    OptionalInt currentMinutes(Instant currentTime) {
+        if (activeVisit.isEmpty() || currentTime == null || currentTime.isBefore(activeVisit.get().startTime())) {
+            return OptionalInt.empty();
         }
-        startTime = null;
-        guestName = null;
-        prepayment = 0;
-        return minutes;
+        Instant startTime = activeVisit.get().startTime();
+        long elapsedMinutes = Duration.between(startTime, currentTime).toMinutes();
+        return elapsedMinutes > Integer.MAX_VALUE ? OptionalInt.empty() : OptionalInt.of((int) elapsedMinutes);
+    }
+
+    /** Считает текущую цену без освобождения столика. */
+    OptionalLong currentPrice(Instant currentTime) {
+        OptionalInt minutes = currentMinutes(currentTime);
+        if (minutes.isEmpty()) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(price(minutes.getAsInt()));
+    }
+
+    /** Формирует запись об оплате и освобождает столик только после успешного расчёта. */
+    Optional<Visit> finishVisit(Instant endTime) {
+        OptionalInt minutes = currentMinutes(endTime);
+        if (minutes.isEmpty()) {
+            return Optional.empty();
+        }
+        int durationMinutes = minutes.getAsInt();
+        Visit visit = new Visit(number, durationMinutes, price(durationMinutes), activeVisit.get().guestName());
+        activeVisit = Optional.empty();
+        return Optional.of(visit);
+    }
+
+    /** Возвращает большую из расчётной цены и внесённой предоплаты. */
+    private long price(int minutes) {
+        ActiveVisit visit = activeVisit.orElseThrow();
+        return Math.max(visit.prepayment(), visit.tariff().calculatePrice(minutes));
     }
 }

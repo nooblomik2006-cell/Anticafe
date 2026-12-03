@@ -1,3 +1,5 @@
+import java.io.File;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -5,14 +7,12 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.io.File;
-import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
-import javafx.stage.FileChooser;
-import javafx.scene.layout.FlowPane;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Application;
@@ -23,26 +23,31 @@ import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.PasswordField;
-import javafx.scene.control.DatePicker;
-import javafx.scene.control.ComboBox;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputDialog;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
-import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.RowConstraints;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /** Панель администратора: схема зала, текущие визиты, брони и архив. */
 public class App extends Application {
@@ -58,14 +63,16 @@ public class App extends Application {
     private final VBox reservationPanel = new VBox(8);
     private final Image tableImage = new Image(App.class.getResource("/Table.png").toExternalForm());
     private final Label totalLabel = new Label();
-    private final StackPane[] visualTables = new StackPane[11];
-    private final Label[] guestLabels = new Label[11];
-    private final Label[] minutesLabels = new Label[11];
-    private final Label[] priceLabels = new Label[11];
-    private int selectedTable = -1;
+    private final StackPane[] visualTables = new StackPane[Anticafe.TABLE_COUNT + 1];
+    private final Label[] guestLabels = new Label[Anticafe.TABLE_COUNT + 1];
+    private final Label[] minutesLabels = new Label[Anticafe.TABLE_COUNT + 1];
+    private final Label[] priceLabels = new Label[Anticafe.TABLE_COUNT + 1];
+    private OptionalInt selectedTable = OptionalInt.empty();
     private Timeline refreshTimer;
 
-    /** Создаёт окно администратора после проверки пароля. */
+    /** Создаёт окно администратора после проверки пароля.
+     * @param stage основное окно приложения
+     */
     @Override
     public void start(Stage stage) {
         Platform.setImplicitExit(false);
@@ -173,12 +180,21 @@ public class App extends Application {
         return new VBox(8, selectedLabel, totalLabel, actions);
     }
 
+    /** Добавляет единицу измерения только к присутствующему значению. */
+    private String formatMeasure(OptionalInt value, String unit) {
+        return value.isPresent() ? value.getAsInt() + unit : "";
+    }
+
+    private String formatMeasure(OptionalLong value, String unit) {
+        return value.isPresent() ? value.getAsLong() + unit : "";
+    }
+
     /** Обновляет данные столиков, общую сумму и удаляет просроченные брони. */
     private void refreshTables() {
-        tariffLabel.setText("Тариф: " + cafe.getPPM() + " руб./мин");
+        tariffLabel.setText("Тариф: " + cafe.getTariff().pricePerMinute() + " руб./мин");
 
         if (tableGrid.getChildren().isEmpty()) {
-            for (int i = 1; i <= 10; i++) {
+            for (int i = 1; i <= Anticafe.TABLE_COUNT; i++) {
                 int column = (i - 1) % 5;
                 int row = (i - 1) / 5;
                 tableGrid.add(createTableView(i), column, row);
@@ -187,31 +203,37 @@ public class App extends Application {
 
         Instant now = Instant.now();
         if (cafe.cleanupExpiredReservations(now) > 0) refreshReservationPanel();
-        for (int i = 1; i <= 10; i++) {
+        for (int i = 1; i <= Anticafe.TABLE_COUNT; i++) {
             boolean free = cafe.isTableFree(i);
-            guestLabels[i].setText(free ? "Свободен" : cafe.getGuestName(i));
-            minutesLabels[i].setText(free ? "" : cafe.getCurrentMinutes(i, now) + " мин");
-            priceLabels[i].setText(free ? "" : cafe.getCurrentPrice(i, now) + " руб.");
+            TableRow row = describeTable(i, now, free);
+            guestLabels[i].setText(row.guest());
+            minutesLabels[i].setText(row.minutes());
+            priceLabels[i].setText(row.price());
             visualTables[i].setStyle(getTableStyle(i, free));
         }
         totalLabel.setText("Все текущие визиты: " + cafe.getTotalCurrentPrice(now) + " руб.");
     }
 
+    /** Подготавливает подписи карточки по состоянию столика на один момент времени. */
+    private TableRow describeTable(int tableNumber, Instant now, boolean free) {
+        String status = free ? "Свободен" : "Занят";
+        return new TableRow("Столик " + tableNumber, status, cafe.getGuestName(tableNumber).orElse(status),
+                formatMeasure(cafe.getCurrentMinutes(tableNumber, now), " мин"),
+                formatMeasure(cafe.getCurrentPrice(tableNumber, now), " руб."));
+    }
+
     /** Создаёт интерактивную карточку столика и связывает размеры изображения. */
     private StackPane createTableView(int number) {
         boolean free = cafe.isTableFree(number);
-        Instant now = Instant.now();
-        String guest = free ? "Свободен" : cafe.getGuestName(number);
-        String minutes = free ? "" : cafe.getCurrentMinutes(number, now) + " мин";
-        String price = free ? "" : cafe.getCurrentPrice(number, now) + " руб.";
+        TableRow row = describeTable(number, Instant.now(), free);
 
         ImageView imageView = new ImageView(tableImage);
         imageView.setPreserveRatio(true);
 
-        Label numberLabel = new Label("Столик " + number);
-        Label guestLabel = new Label(guest);
-        Label minutesLabel = new Label(minutes);
-        Label priceLabel = new Label(price);
+        Label numberLabel = new Label(row.number());
+        Label guestLabel = new Label(row.guest());
+        Label minutesLabel = new Label(row.minutes());
+        Label priceLabel = new Label(row.price());
         guestLabels[number] = guestLabel;
         minutesLabels[number] = minutesLabel;
         priceLabels[number] = priceLabel;
@@ -234,7 +256,7 @@ public class App extends Application {
         imageView.fitHeightProperty().bind(result.heightProperty().multiply(0.82));
         result.setStyle(getTableStyle(number, free));
         result.setOnMouseClicked(event -> {
-            selectedTable = number;
+            selectedTable = OptionalInt.of(number);
             selectedLabel.setText("Выбран столик № " + number);
             refreshTables();
             refreshReservationPanel();
@@ -244,7 +266,7 @@ public class App extends Application {
 
     /** Выбирает оформление свободного, занятого или выбранного столика. */
     private String getTableStyle(int number, boolean free) {
-        if (number == selectedTable) {
+        if (selectedTable.isPresent() && number == selectedTable.getAsInt()) {
             return "-fx-border-color: #d49a2a; -fx-border-width: 5;"
                     + "-fx-border-radius: 8; -fx-background-color: #fff1bf;";
         }
@@ -282,7 +304,7 @@ public class App extends Application {
 
     /** Проверяет выбор столика и объясняет пользователю, если он отсутствует. */
     private boolean hasSelectedTable() {
-        if (selectedTable == -1) {
+        if (selectedTable.isEmpty()) {
             showMessage(Alert.AlertType.INFORMATION, "Столик не выбран",
                     "Сначала выберите столик на схеме.");
             return false;
@@ -298,26 +320,26 @@ public class App extends Application {
                 + "-fx-text-fill: #4a2c20;");
         reservationPanel.getChildren().add(title);
 
-        if (selectedTable == -1) {
+        if (selectedTable.isEmpty()) {
             reservationPanel.getChildren().add(new Label("Выберите столик"));
             return;
         }
 
-        Label tableLabel = new Label("Столик № " + selectedTable);
+        Label tableLabel = new Label("Столик № " + selectedTable.getAsInt());
         tableLabel.setStyle("-fx-font-weight: bold; -fx-text-fill: #4a2c20;");
         reservationPanel.getChildren().add(tableLabel);
 
-        ArrayList<Reservation> reservations = cafe.getTableReservations(selectedTable);
-        if (reservations == null || reservations.isEmpty()) {
+        List<Reservation> reservations = cafe.getTableReservations(selectedTable.getAsInt());
+        if (reservations.isEmpty()) {
             reservationPanel.getChildren().add(new Label("Броней нет"));
             return;
         }
 
         for (Reservation reservation : reservations) {
             Label reservationLabel = new Label(
-                    reservation.getGuestName() + "\n"
-                            + TIME_FORMAT.format(reservation.getStartTime())
-                            + "\nПредоплата: " + reservation.getPrepayment() + " руб.");
+                    reservation.guestName() + "\n"
+                            + TIME_FORMAT.format(reservation.startTime())
+                            + "\nПредоплата: " + reservation.prepayment() + " руб.");
             reservationLabel.setWrapText(true);
             reservationLabel.setMaxWidth(240);
             reservationLabel.setStyle("-fx-background-color: #f3ead8;"
@@ -327,24 +349,24 @@ public class App extends Application {
         }
     }
 
-    /** Запрашивает непустой текст; отмена или пустая строка дают null. */
-    private String ask(String title, String prompt) {
+    /** Запрашивает непустой текст; отмена или пустая строка дают пустой Optional. */
+    private Optional<String> ask(String title, String prompt) {
         TextInputDialog dialog = new TextInputDialog();
         dialog.setTitle(title);
         dialog.setHeaderText(null);
         dialog.setContentText(prompt);
-        return dialog.showAndWait().filter(value -> !value.trim().isEmpty()).orElse(null);
+        return dialog.showAndWait().map(String::trim).filter(value -> !value.isEmpty());
     }
 
     /** Запрашивает имя и начинает обычный визит на выбранном столике. */
     private void seatSelectedGuest() {
         if (!hasSelectedTable()) return;
-        if (!cafe.isTableFree(selectedTable)) {
+        if (!cafe.isTableFree(selectedTable.getAsInt())) {
             showMessage(Alert.AlertType.WARNING, "Столик занят", "Выберите свободный столик.");
             return;
         }
-        String guest = ask("Посадка гостя", "Имя гостя:");
-        if (guest != null && cafe.seatGuest(selectedTable, Instant.now(), guest)) {
+        Optional<String> guest = ask("Посадка гостя", "Имя гостя:");
+        if (guest.isPresent() && cafe.seatGuest(selectedTable.getAsInt(), Instant.now(), guest.get())) {
             refreshTables();
         }
     }
@@ -352,13 +374,13 @@ public class App extends Application {
     /** Завершает выбранный визит и показывает его полную стоимость. */
     private void finishSelectedVisit() {
         if (!hasSelectedTable()) return;
-        Visit visit = cafe.finishVisit(selectedTable, Instant.now());
-        if (visit == null) {
+        Optional<Visit> visit = cafe.finishVisit(selectedTable.getAsInt(), Instant.now());
+        if (visit.isEmpty()) {
             showMessage(Alert.AlertType.WARNING, "Невозможно завершить",
                     "На выбранном столике нет активного визита.");
         } else {
             showMessage(Alert.AlertType.INFORMATION, "Визит завершён",
-                    "Стоимость визита с учётом предоплаты: " + visit.getTotalRubles() + " руб.");
+                    "Стоимость визита с учётом предоплаты: " + visit.orElseThrow().totalRubles() + " руб.");
             refreshTables();
         }
     }
@@ -366,8 +388,8 @@ public class App extends Application {
     /** Запрашивает дату и время новой брони с обработкой неверного ввода. */
     private void createSelectedReservation() {
         if (!hasSelectedTable()) return;
-        String guest = ask("Создание брони", "Имя гостя:");
-        if (guest == null) return;
+        Optional<String> guest = ask("Создание брони", "Имя гостя:");
+        if (guest.isEmpty()) return;
 
         DatePicker datePicker = new DatePicker(LocalDate.now());
         datePicker.setPromptText("дд.MM.гггг");
@@ -390,15 +412,16 @@ public class App extends Application {
                     DateTimeFormatter.ofPattern("HH:mm:ss"));
             Instant startTime = LocalDateTime.of(date, time)
                     .atZone(ZoneId.systemDefault()).toInstant();
-            Reservation reservation = cafe.createReservation(selectedTable, guest,
+            Optional<Reservation> created = cafe.createReservation(selectedTable.getAsInt(), guest.get(),
                     startTime, Instant.now());
-            if (reservation == null) {
+            if (created.isEmpty()) {
                 showMessage(Alert.AlertType.WARNING, "Бронь не создана",
                         "Укажите будущее время без пересечения с периодом ожидания другой брони.");
             } else {
+                Reservation reservation = created.orElseThrow();
                 showMessage(Alert.AlertType.INFORMATION, "Бронь создана",
-                        "Начало: " + TIME_FORMAT.format(reservation.getStartTime())
-                                + "\nПредоплата: " + reservation.getPrepayment() + " руб.");
+                        "Начало: " + TIME_FORMAT.format(reservation.startTime())
+                                + "\nПредоплата: " + reservation.prepayment() + " руб.");
                 refreshReservationPanel();
             }
         } catch (DateTimeParseException | NullPointerException exception) {
@@ -410,8 +433,8 @@ public class App extends Application {
     /** Предлагает выбрать бронь и показывает результат возврата предоплаты. */
     private void cancelSelectedReservation() {
         if (!hasSelectedTable()) return;
-        ArrayList<Reservation> reservations = cafe.getTableReservations(selectedTable);
-        if (reservations == null || reservations.isEmpty()) {
+        List<Reservation> reservations = cafe.getTableReservations(selectedTable.getAsInt());
+        if (reservations.isEmpty()) {
             showMessage(Alert.AlertType.INFORMATION, "Броней нет", "Для этого столика нет будущих броней.");
             return;
         }
@@ -419,16 +442,16 @@ public class App extends Application {
         ListView<String> reservationList = new ListView<>();
         for (Reservation reservation : reservations) {
             reservationList.getItems().add(
-                    reservation.getGuestName() + " — "
-                            + TIME_FORMAT.format(reservation.getStartTime())
-                            + " — предоплата " + reservation.getPrepayment() + " руб."
+                    reservation.guestName() + " — "
+                            + TIME_FORMAT.format(reservation.startTime())
+                            + " — предоплата " + reservation.prepayment() + " руб."
             );
         }
         reservationList.getSelectionModel().selectFirst();
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Отмена брони");
-        dialog.setHeaderText("Выберите бронь столика № " + selectedTable);
+        dialog.setHeaderText("Выберите бронь столика № " + selectedTable.getAsInt());
         dialog.getDialogPane().setContent(reservationList);
         dialog.getDialogPane().setPrefWidth(520);
         dialog.getDialogPane().setPrefHeight(260);
@@ -444,11 +467,15 @@ public class App extends Application {
         }
 
         Reservation reservation = reservations.get(selectedIndex);
-        CancellationResult result = cafe.cancelReservation(selectedTable,
-                reservation.getGuestName(), reservation.getStartTime(), Instant.now());
+        CancellationResult result = cafe.cancelReservation(selectedTable.getAsInt(),
+                reservation.guestName(), reservation.startTime(), Instant.now());
         showMessage(Alert.AlertType.INFORMATION, "Отмена брони",
-                result == CancellationResult.REFUNDED ? "Предоплата возвращена."
-                        : "Предоплата удержана.");
+                switch (result) {
+                    case REFUNDED -> "Предоплата возвращена.";
+                    case NOT_REFUNDED -> "Предоплата удержана.";
+                    case NOT_FOUND -> "Бронь уже отсутствует.";
+                    case INVALID_REQUEST -> "Не удалось отменить бронь: неполные данные.";
+                });
         refreshTables();
         refreshReservationPanel();
     }
@@ -467,7 +494,7 @@ public class App extends Application {
     /** Предлагает выбрать бронь и начинает визит по её тарифу. */
     private void seatSelectedReservation() {
         if (!hasSelectedTable()) return;
-        ArrayList<Reservation> reservations = cafe.getTableReservations(selectedTable);
+        List<Reservation> reservations = cafe.getTableReservations(selectedTable.getAsInt());
         if (reservations.isEmpty()) {
             showMessage(Alert.AlertType.INFORMATION, "Броней нет", "Для этого столика нет броней.");
             return;
@@ -478,11 +505,13 @@ public class App extends Application {
             /** Форматирует бронь для выбора в списке. */
             @Override
             public String toString(Reservation value) {
-                return value == null ? "" : value.getGuestName() + " — " + TIME_FORMAT.format(value.getStartTime());
+                return value == null ? "" : value.guestName() + " — " + TIME_FORMAT.format(value.startTime());
             }
-            /** Возвращает null, поскольку список не допускает текстовый ввод. */
+            /** Не преобразует текст: список не допускает текстовый ввод. */
             @Override
-            public Reservation fromString(String text) { return null; }
+            public Reservation fromString(String text) {
+                return null;
+            }
         });
         choice.getSelectionModel().selectFirst();
         Dialog<ButtonType> dialog = new Dialog<>();
@@ -491,8 +520,8 @@ public class App extends Application {
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
         Reservation reservation = choice.getValue();
-        if (!cafe.seatByReservation(selectedTable, reservation.getGuestName(),
-                reservation.getStartTime(), Instant.now())) {
+        if (!cafe.seatByReservation(selectedTable.getAsInt(), reservation.guestName(),
+                reservation.startTime(), Instant.now())) {
             showMessage(Alert.AlertType.WARNING, "Посадка невозможна", "Столик занят или бронь просрочена.");
         }
         refreshTables();
@@ -524,21 +553,21 @@ public class App extends Application {
 
     /** Проверяет все значения формы и применяет тарифы для новых визитов. */
     private void changeSettings() {
-        TextField ppmField = new TextField(String.valueOf(cafe.getPPM()));
-        TextField fallCostField = new TextField(String.valueOf(cafe.getFallCost()));
-        TextField minFallTimeField = new TextField(String.valueOf(cafe.getMinFallTime()));
-        TextField minFreeBackField = new TextField(String.valueOf(cafe.getMinFreeBack()));
-        TextField rezervFallMinField = new TextField(String.valueOf(cafe.getRezervFallMin()));
+        TextField pricePerMinuteField = new TextField(String.valueOf(cafe.getTariff().pricePerMinute()));
+        TextField cyclePriceCapField = new TextField(String.valueOf(cafe.getTariff().cyclePriceCap()));
+        TextField cycleMinutesField = new TextField(String.valueOf(cafe.getTariff().cycleMinutes()));
+        TextField refundNoticeMinutesField = new TextField(String.valueOf(cafe.getRefundNoticeMinutes()));
+        TextField lateArrivalMinutesField = new TextField(String.valueOf(cafe.getLateArrivalMinutes()));
 
         GridPane form = new GridPane();
         form.setHgap(10);
         form.setVgap(8);
         form.setPadding(new Insets(10));
-        form.addRow(0, new Label("Цена минуты:"), ppmField);
-        form.addRow(1, new Label("Лимит цикла:"), fallCostField);
-        form.addRow(2, new Label("Длительность цикла, мин:"), minFallTimeField);
-        form.addRow(3, new Label("Возврат до начала, мин:"), minFreeBackField);
-        form.addRow(4, new Label("Ожидание опоздания, мин:"), rezervFallMinField);
+        form.addRow(0, new Label("Цена минуты:"), pricePerMinuteField);
+        form.addRow(1, new Label("Лимит цикла:"), cyclePriceCapField);
+        form.addRow(2, new Label("Длительность цикла, мин:"), cycleMinutesField);
+        form.addRow(3, new Label("Возврат до начала, мин:"), refundNoticeMinutesField);
+        form.addRow(4, new Label("Ожидание опоздания, мин:"), lateArrivalMinutesField);
 
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Настройки антикафе");
@@ -548,12 +577,12 @@ public class App extends Application {
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
 
         try {
-            int ppm = Integer.parseInt(ppmField.getText().trim());
-            int fallCost = Integer.parseInt(fallCostField.getText().trim());
-            int minFallTime = Integer.parseInt(minFallTimeField.getText().trim());
-            int minFreeBack = Integer.parseInt(minFreeBackField.getText().trim());
-            int rezervFallMin = Integer.parseInt(rezervFallMinField.getText().trim());
-            if (!cafe.configure(ppm, fallCost, minFallTime, minFreeBack, rezervFallMin)) {
+            int pricePerMinute = Integer.parseInt(pricePerMinuteField.getText().trim());
+            int cyclePriceCap = Integer.parseInt(cyclePriceCapField.getText().trim());
+            int cycleMinutes = Integer.parseInt(cycleMinutesField.getText().trim());
+            int refundNoticeMinutes = Integer.parseInt(refundNoticeMinutesField.getText().trim());
+            int lateArrivalMinutes = Integer.parseInt(lateArrivalMinutesField.getText().trim());
+            if (!cafe.configure(pricePerMinute, cyclePriceCap, cycleMinutes, refundNoticeMinutes, lateArrivalMinutes)) {
                 showMessage(Alert.AlertType.WARNING, "Ошибка настроек",
                         "Цена, лимит и цикл должны быть положительными; сроки — неотрицательными. "
                                 + "Предоплата не должна превышать " + Integer.MAX_VALUE + " руб.");

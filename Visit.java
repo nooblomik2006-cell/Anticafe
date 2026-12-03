@@ -1,34 +1,8 @@
-/** Неизменяемая запись о завершённом визите и его полной стоимости. */
-public class Visit {
-    private final int tableNum;
-    private final int durationMinutes;
-    private final int totalRubles;
-    private final String guestName;
-    /** Сохраняет номер столика, длительность, стоимость и имя гостя. */
-    public Visit(int tableNum, int durationMinutes, int totalRubles, String guestName){
-        this.tableNum = tableNum;
-        this.durationMinutes = durationMinutes;
-        this.totalRubles = totalRubles;
-        this.guestName = guestName;
-    }
-
-    /** Возвращает номер столика завершённого визита. */
-    public int getTableNum() {
-        return tableNum;
-    }
-
-    /** Возвращает длительность в полных минутах. */
-    public int getDurationMinutes() {
-        return durationMinutes;
-    }
-
-    /** Возвращает полную стоимость визита с учётом предоплаты. */
-    public int getTotalRubles() {
-        return totalRubles;
-    }
-
-    /** Возвращает имя гостя. */
-    public String getGuestName() {
-        return guestName;
-    }
+/** Запись о завершённом визите и его полной оплате.
+ * @param tableNumber номер столика от 1 до 10
+ * @param durationMinutes число полных минут визита
+ * @param totalRubles полная стоимость визита в рублях
+ * @param guestName имя гостя
+ */
+public record Visit(int tableNumber, int durationMinutes, long totalRubles, String guestName) {
 }
