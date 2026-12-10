@@ -54,4 +54,5 @@ Wrapper фиксирует версию Gradle и контрольную сум�
 - `VisitStorage.java` - архив SQLite.
 - `tests/AnticafeTest.java` - тесты сценариев и граничных значений.
 - `resources/log4j2.xml` - настройки журнала.
-- `Table.png` - [изображение столика, PNGTree](https://ru.pngtree.com/freepng/round-small-table-top-view-for-3d-rendering_9164261.html); .
+- `Table.png` - [изображение столика, PNGTree](https://ru.pngtree.com/freepng/round-small-table-top-view-for-3d-rendering_9164261.html).
+
