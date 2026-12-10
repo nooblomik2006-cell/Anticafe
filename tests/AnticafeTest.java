@@ -241,6 +241,123 @@ class AnticafeTest {
         assertEquals(350, loaded.getTotalRevenue());
     }
 
+    @Test
+    void fullStateRoundTripPreservesCapturedTermsAndReplacesLiveState(@TempDir Path directory) throws Exception {
+        Anticafe source = new Anticafe();
+        Instant start = now.plusSeconds(14400).plusNanos(123456);
+        source.seatGuest(1, now, "Обычный ' SQL");
+        source.seatGuest(10, now, "Завершённый");
+        source.finishVisit(10, now.plusSeconds(600));
+        Reservation seated = source.createReservation(2, "По брони", start, now).orElseThrow();
+        source.seatByReservation(2, seated.guestName(), start, start.plusNanos(42));
+        Reservation future = source.createReservation(3, "Будущий", start.plusSeconds(7200), now).orElseThrow();
+        source.createReservation(4, "Удержание", start, now);
+        source.cancelReservation(4, "Удержание", start, start);
+        assertTrue(source.configure(13, 901, 61, 17, 9));
+        Reservation newer = source.createReservation(3, "Новый", start.plusSeconds(18000), now).orElseThrow();
+        String file = directory.resolve("full.db").toString();
+        source.saveArchive(file);
+        Anticafe restored = new Anticafe();
+        restored.seatGuest(9, now, "Удалить");
+        restored.createReservation(8, "Удалить", start, now);
+        restored.loadArchive(file);
+        assertTrue(restored.isTableFree(9));
+        assertTrue(restored.getTableReservations(8).isEmpty());
+        assertEquals(source.getTariff(), restored.getTariff());
+        assertEquals(17, restored.getRefundNoticeMinutes());
+        assertEquals(9, restored.getLateArrivalMinutes());
+        assertEquals(350, restored.getTotalRevenue());
+        assertEquals(List.of(future, newer), restored.getTableReservations(3));
+        assertEquals("Обычный ' SQL", restored.getGuestName(1).orElseThrow());
+        assertEquals(0, restored.getCurrentMinutes(2, start.plusSeconds(60)).orElseThrow());
+        assertEquals(300, restored.getCurrentPrice(2, start.plusSeconds(60)).orElseThrow());
+        assertEquals(5, restored.getCurrentPrice(1, now.plusSeconds(60)).orElseThrow());
+        assertTrue(restored.seatByReservation(3, future.guestName(), future.startTime(), future.arrivalDeadline()));
+        assertEquals(300, restored.finishVisit(3, future.arrivalDeadline()).orElseThrow().totalRubles());
+        assertEquals(CancellationResult.REFUNDED, restored.cancelReservation(3, newer.guestName(), newer.startTime(), newer.refundDeadline().minusNanos(1)));
+        restored.loadArchive(file);
+        assertEquals(List.of(future, newer), restored.getTableReservations(3));
+        assertEquals(350, restored.getTotalRevenue());
+    }
+
+    @Test
+    void corruptLoadIsAtomicAndDoesNotModifyArchive(@TempDir Path directory) throws Exception {
+        Anticafe cafe = new Anticafe();
+        cafe.configure(7, 90, 20, 10, 3);
+        cafe.seatGuest(1, now, "Остаётся");
+        Reservation reservation = cafe.createReservation(2, "Остаётся", now.plusSeconds(3600), now).orElseThrow();
+        String file = directory.resolve("broken.db").toString();
+        cafe.saveArchive(file);
+        try (java.sql.Connection connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+             java.sql.Statement sql = connection.createStatement()) {
+            sql.executeUpdate("UPDATE reservations SET start_time = 'broken'");
+        }
+        byte[] before = java.nio.file.Files.readAllBytes(Path.of(file));
+        assertThrows(java.io.IOException.class, () -> cafe.loadArchive(file));
+        assertEquals("Остаётся", cafe.getGuestName(1).orElseThrow());
+        assertEquals(List.of(reservation), cafe.getTableReservations(2));
+        assertEquals(new Tariff(7, 90, 20), cafe.getTariff());
+        assertEquals(10, cafe.getRefundNoticeMinutes());
+        assertArrayEquals(before, java.nio.file.Files.readAllBytes(Path.of(file)));
+        Path missing = directory.resolve("missing.db");
+        assertThrows(java.io.IOException.class, () -> cafe.loadArchive(missing.toString()));
+        assertFalse(java.nio.file.Files.exists(missing));
+    }
+
+    @Test
+    void legacyArchivesLoadWithoutMigrationAndUseExplicitDefaults(@TempDir Path directory) throws Exception {
+        for (boolean metadata : List.of(false, true)) {
+            String file = directory.resolve("legacy-" + metadata + ".db").toString();
+            try (java.sql.Connection connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+                 java.sql.Statement sql = connection.createStatement()) {
+                sql.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, table_num INTEGER, minutes INTEGER, rubles INTEGER, guest_name TEXT)");
+                sql.execute("INSERT INTO visits VALUES (1, 1, 10, 50, 'Гость')");
+                if (metadata) {
+                    sql.execute("CREATE TABLE archive_metadata (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
+                    sql.execute("INSERT INTO archive_metadata VALUES ('retained', 300)");
+                }
+            }
+            byte[] before = java.nio.file.Files.readAllBytes(Path.of(file));
+            Anticafe cafe = new Anticafe();
+            cafe.configure(10, 100, 60, 5, 1);
+            cafe.seatGuest(1, now, "Удалить");
+            cafe.createReservation(2, "Удалить", now.plusSeconds(3600), now);
+            cafe.loadArchive(file);
+            assertEquals(metadata ? 350 : 50, cafe.getTotalRevenue());
+            assertTrue(cafe.isTableFree(1));
+            assertTrue(cafe.getTableReservations(2).isEmpty());
+            assertEquals(new Tariff(5, 800, 720), cafe.getTariff());
+            assertEquals(120, cafe.getRefundNoticeMinutes());
+            assertEquals(30, cafe.getLateArrivalMinutes());
+            assertArrayEquals(before, java.nio.file.Files.readAllBytes(Path.of(file)));
+            cafe.saveArchive(file);
+            cafe.loadArchive(file);
+            assertEquals(metadata ? 350 : 50, cafe.getTotalRevenue());
+        }
+    }
+
+    @Test
+    void failedFullSaveRollsBackEveryTable(@TempDir Path directory) throws Exception {
+        Anticafe cafe = new Anticafe();
+        cafe.seatGuest(1, now, "Первый");
+        Reservation reservation = cafe.createReservation(2, "Бронь", now.plusSeconds(3600), now).orElseThrow();
+        String file = directory.resolve("rollback.db").toString();
+        cafe.saveArchive(file);
+        try (java.sql.Connection connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file);
+             java.sql.Statement sql = connection.createStatement()) {
+            sql.execute("CREATE TRIGGER reject_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+        }
+        cafe.finishVisit(1, now.plusSeconds(600));
+        cafe.configure(7, 100, 60, 1, 1);
+        assertThrows(java.io.IOException.class, () -> cafe.saveArchive(file));
+        Anticafe restored = new Anticafe();
+        restored.loadArchive(file);
+        assertFalse(restored.isTableFree(1));
+        assertEquals(0, restored.getVisitCount());
+        assertEquals(List.of(reservation), restored.getTableReservations(2));
+        assertEquals(new Tariff(5, 800, 720), restored.getTariff());
+    }
+
     /** Ошибка сохранения не уничтожает предыдущий архив. */
     @Test
     void failedSavePreservesPreviousArchive(@TempDir Path directory) throws Exception {

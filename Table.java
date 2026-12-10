@@ -7,7 +7,7 @@ import java.util.OptionalLong;
 /** Хранит состояние одного столика. */
 final class Table {
     /** Данные активного визита, включая тариф на момент посадки и предоплату. */
-    private record ActiveVisit(String guestName, Instant startTime, Tariff tariff, int prepayment) {
+    record ActiveVisit(String guestName, Instant startTime, Tariff tariff, int prepayment) {
     }
 
     private final int number;
@@ -16,6 +16,11 @@ final class Table {
     /** Создаёт свободный столик с указанным номером. */
     Table(int number) {
         this.number = number;
+    }
+
+    /** Возвращает неизменяемое состояние визита для архива. */
+    Optional<ActiveVisit> snapshot() {
+        return activeVisit;
     }
 
     /** Проверяет отсутствие активного визита. */

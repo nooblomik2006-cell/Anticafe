@@ -23,6 +23,18 @@ final class ReservationBook {
         retainedPrepayments = amount;
     }
 
+    /** Возвращает снимок всех броней. */
+    List<Reservation> snapshot() {
+        return List.copyOf(reservations);
+    }
+
+    /** Восстанавливает предварительно проверенные брони и удержания. */
+    void restore(List<Reservation> loaded, long retained) {
+        reservations.clear();
+        reservations.addAll(loaded);
+        retainedPrepayments = retained;
+    }
+
     /** Ищет бронь по столику, нормализованному имени и точному времени начала. */
     Optional<Reservation> findReservation(int tableNumber, String guestName, Instant startTime) {
         if (guestName == null || startTime == null) {

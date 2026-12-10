@@ -236,28 +236,43 @@ public class Anticafe {
         return findTable(tableNumber).flatMap(Table::guestName);
     }
 
-    /** Записывает завершённые визиты и удержанные предоплаты в SQLite.
+    /** Записывает полное состояние зала, броней, настроек и статистики в SQLite.
      * @param fileName путь к файлу SQLite
      * @throws IOException при ошибке записи SQLite
      */
     public void saveArchive(String fileName) throws IOException {
         VisitStorage storage = new VisitStorage();
-        storage.save(visits, reservationBook.retainedPrepayments(), fileName);
+        List<VisitStorage.OccupiedTable> active = new ArrayList<>();
+        for (int i = 0; i < tables.length; i++) {
+            int number = i + 1;
+            tables[i].snapshot().ifPresent(visit -> active.add(new VisitStorage.OccupiedTable(number, visit)));
+        }
+        storage.saveState(new VisitStorage.State(visits, reservationBook.retainedPrepayments(),
+                active, reservationBook.snapshot(), tariff, refundNoticeMinutes, lateArrivalMinutes), fileName);
         LOGGER.info("Archive saved to {}", fileName);
     }
 
-    /** Заменяет архивную статистику только после успешной загрузки визитов и предоплат.
+    /** Заменяет всё состояние только после успешного чтения и проверки полного снимка.
      * @param fileName путь к файлу SQLite
      * @throws IOException при ошибке чтения SQLite
      */
     public void loadArchive(String fileName) throws IOException {
         VisitStorage storage = new VisitStorage();
-        List<Visit> loadedVisits = storage.load(fileName);
-        long loadedRetained = storage.loadRetainedPrepayments(fileName);
-
+        VisitStorage.State state = storage.loadState(fileName);
+        Table[] loadedTables = new Table[TABLE_COUNT];
+        for (int i = 0; i < loadedTables.length; i++) loadedTables[i] = new Table(i + 1);
+        for (VisitStorage.OccupiedTable occupied : state.active()) {
+            Table.ActiveVisit visit = occupied.visit();
+            loadedTables[occupied.number() - 1].occupy(visit.guestName(), visit.startTime(),
+                    visit.tariff(), visit.prepayment());
+        }
         visits.clear();
-        visits.addAll(loadedVisits);
-        reservationBook.restoreRetainedPrepayments(loadedRetained);
+        visits.addAll(state.visits());
+        System.arraycopy(loadedTables, 0, tables, 0, TABLE_COUNT);
+        reservationBook.restore(state.reservations(), state.retained());
+        tariff = state.tariff();
+        refundNoticeMinutes = state.refundNotice();
+        lateArrivalMinutes = state.lateArrival();
         LOGGER.info("Archive loaded: {} visits", visits.size());
     }
 

@@ -538,12 +538,16 @@ public class App extends Application {
         if (file == null) return;
         if (!save) {
             Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-                    "Заменить текущую архивную статистику данными из файла?", ButtonType.OK, ButtonType.CANCEL);
+                    "Заменить всё текущее состояние данными из файла: визиты, брони, настройки и статистику? Несохранённые изменения будут потеряны.", ButtonType.OK, ButtonType.CANCEL);
             if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
         }
         try {
             if (save) cafe.saveArchive(file.getAbsolutePath());
-            else cafe.loadArchive(file.getAbsolutePath());
+            else {
+                cafe.loadArchive(file.getAbsolutePath());
+                refreshTables();
+                refreshReservationPanel();
+            }
             showMessage(Alert.AlertType.INFORMATION, "Архив", save ? "Архив сохранён." : "Архив загружен.");
         } catch (IOException exception) {
             LOGGER.error("Archive operation failed: {}", file, exception);
